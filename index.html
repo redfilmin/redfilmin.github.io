@@ -1,0 +1,1216 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>RedFilmin — Prototip</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+<style>
+  html, body { margin: 0; overflow-x: hidden; max-width: 100%; }
+  #root { min-height: 100vh; }
+</style>
+</head>
+<body>
+<div id="root"></div>
+
+<script type="text/babel" data-type="module" data-presets="react">
+import React, { useState, useEffect, useMemo } from "https://esm.sh/react@18.3.1";
+import ReactDOM from "https://esm.sh/react-dom@18.3.1/client";
+import {
+  X, Plus, Star, Users, Heart, UserRound, FolderPlus, ChevronLeft, Ticket, Film,
+  Check, Search, LogIn, LogOut, Mail, Lock, User as UserIcon, UploadCloud, Sparkles, ShieldCheck,
+  Globe, UserPlus, UserCheck, Pencil, Clock3,
+} from "https://esm.sh/lucide-react@0.383.0?external=react";
+
+
+// Yönetici kodu artık düz metin olarak tutulmuyor — SHA-256 hash'i karşılaştırılıyor.
+// ÖNEMLİ: Bu yine de gerçek bir güvenlik önlemi DEĞİL. İstemci (frontend) tarafında
+// çalışan hiçbir kod veya hash gerçekten "gizli" olamaz; tarayıcı bunu indirip
+// çalıştırmak zorunda, dolayısıyla isteyen biri bunu inceleyip kırabilir.
+// Gerçek bir sistemde yönetici girişi MUTLAKA sunucu (backend) tarafında,
+// oturum/token bazlı ve hız sınırlamalı (rate-limited) şekilde doğrulanmalıdır.
+const ADMIN_CODE_HASH = "dff27a94f6dd785a4413031d07a2be85998485f1d07478d3c624d22b7f319ef6";
+
+async function sha256Hex(text) {
+  const data = new TextEncoder().encode(text);
+  const digest = await crypto.subtle.digest("SHA-256", data);
+  return Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/* ------------------------------------------------------------------ */
+/*  MOCK DATA — telifi dolmuş / kamu malı 4 film + 1 dizi (deneme)     */
+/* ------------------------------------------------------------------ */
+
+const GRADIENTS = [
+  "linear-gradient(160deg,#241A1E 0%,#3a1218 55%,#120C0E 100%)",
+  "linear-gradient(160deg,#241A1E 0%,#2a2410 55%,#120C0E 100%)",
+  "linear-gradient(160deg,#241A1E 0%,#241a3a 55%,#120C0E 100%)",
+  "linear-gradient(160deg,#241A1E 0%,#3a2a12 55%,#120C0E 100%)",
+  "linear-gradient(160deg,#241A1E 0%,#123a2e 55%,#120C0E 100%)",
+];
+
+const INITIAL_TITLES = [
+  { id: "nosferatu", type: "film", title: "Nosferatu", year: 1922, genre: "Korku", duration: "94 dk", tagline: "Gölgeler sinemadan önce de vardı.", gradient: GRADIENTS[0] },
+  { id: "metropolis", type: "film", title: "Metropolis", year: 1927, genre: "Bilim Kurgu", duration: "148 dk", tagline: "Geleceğin şehri, bugünün uyarısı.", gradient: GRADIENTS[1] },
+  { id: "caligari", type: "film", title: "Dr. Caligari'nin Muayenehanesi", year: 1920, genre: "Gerilim", duration: "76 dk", tagline: "Çarpık duvarlar, daha çarpık bir zihin.", gradient: GRADIENTS[2] },
+  { id: "sherlockjr", type: "film", title: "Sherlock Jr.", year: 1924, genre: "Komedi", duration: "45 dk", tagline: "Perdenin içine düşen adam.", gradient: GRADIENTS[3] },
+  { id: "demo-dizi", type: "dizi", title: "Sahne Arkası", year: 1926, genre: "Dram", duration: "1. Sezon · 6 bölüm", tagline: "Perde kapandığında hikaye yeni başlar.", gradient: GRADIENTS[4] },
+];
+
+const WHO_OPTIONS_BASE = [
+  { id: "aile", label: "Ailem", icon: Users },
+  { id: "sevgili", label: "Sevgilim", icon: Heart },
+  { id: "arkadas", label: "Arkadaşım", icon: UserRound },
+];
+
+/* ------------------------------------------------------------------ */
+/*  AVATAR PRESETS — sabit 9 seçenek, kullanıcı kendi fotoğrafını      */
+/*  yükleyemez, sadece bu 3 kadın / 3 erkek / 3 nötr setten seçer      */
+/* ------------------------------------------------------------------ */
+
+const AVATAR_PRESETS = [
+  { id: "a1", group: "kadın", bg: "#B3122B" },
+  { id: "a2", group: "kadın", bg: "#D4A94B" },
+  { id: "a3", group: "kadın", bg: "#8C3A5C" },
+  { id: "a4", group: "erkek", bg: "#1F3A34" },
+  { id: "a5", group: "erkek", bg: "#2E2E58" },
+  { id: "a6", group: "erkek", bg: "#4A3312" },
+  { id: "a7", group: "nötr", bg: "#3F2E12" },
+  { id: "a8", group: "nötr", bg: "#20203F" },
+  { id: "a9", group: "nötr", bg: "#12403A" },
+];
+
+function Avatar({ id, size = 40 }) {
+  const preset = AVATAR_PRESETS.find((a) => a.id === id) || AVATAR_PRESETS[0];
+  return (
+    <span style={{ width: size, height: size, minWidth: size, borderRadius: "50%", background: preset.bg, display: "flex", alignItems: "center", justifyContent: "center" }}>
+      <Ticket size={Math.round(size * 0.5)} color={COLORS.cream} />
+    </span>
+  );
+}
+
+const DEMO_USERS = [
+  { username: "ayse.sinema", name: "Ayşe K.", avatarId: "a2", bio: "Klasik korku tutkunu, her Cuma bir tane.", isPrivate: false, followers: 128, shelvesCount: 14 },
+  { username: "mert.film", name: "Mert Y.", avatarId: "a5", bio: "Sessiz sinema arşivcisi.", isPrivate: true, followers: 342, shelvesCount: 9 },
+  { username: "nil.dizi", name: "Nil D.", avatarId: "a8", bio: "Dizi bitirmeden uyumam.", isPrivate: false, followers: 57, shelvesCount: 22 },
+];
+
+/* ------------------------------------------------------------------ */
+
+function useGoogleFonts() {
+  useEffect(() => {
+    const link = document.createElement("link");
+    link.rel = "stylesheet";
+    link.href =
+      "https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,600;1,9..144,500&family=Work+Sans:wght@400;500;600&display=swap";
+    document.head.appendChild(link);
+    return () => document.head.removeChild(link);
+  }, []);
+}
+
+const COLORS = {
+  bg: "#120C0E",
+  card: "#1A1214",
+  cardBorder: "#2E2024",
+  red: "#B3122B",
+  redSoft: "#7A0E20",
+  gold: "#D4A94B",
+  cream: "#EFE7DD",
+  creamDim: "#B8AFA6",
+};
+
+const fontDisplay = "'Fraunces',serif";
+const fontMarquee = "'Bebas Neue',sans-serif";
+const fontBody = "'Work Sans',sans-serif";
+
+/* ------------------------------------------------------------------ */
+/*  SHARED PRIMITIVES                                                  */
+/* ------------------------------------------------------------------ */
+
+function TicketStub({ children, onClick, style, active }) {
+  return (
+    <div
+      onClick={onClick}
+      className="ticket-stub"
+      style={{
+        position: "relative",
+        borderRadius: 10,
+        cursor: onClick ? "pointer" : "default",
+        border: `1px solid ${active ? COLORS.gold : COLORS.cardBorder}`,
+        transition: "border-color .2s, transform .2s",
+        ...style,
+      }}
+    >
+      {children}
+      <span style={{ position: "absolute", left: -7, top: "50%", transform: "translateY(-50%)", width: 14, height: 14, borderRadius: "50%", background: COLORS.bg, border: `1px solid ${active ? COLORS.gold : COLORS.cardBorder}` }} />
+      <span style={{ position: "absolute", right: -7, top: "50%", transform: "translateY(-50%)", width: 14, height: 14, borderRadius: "50%", background: COLORS.bg, border: `1px solid ${active ? COLORS.gold : COLORS.cardBorder}` }} />
+    </div>
+  );
+}
+
+function PrimaryButton({ children, onClick, disabled, style }) {
+  return (
+    <button
+      onClick={onClick}
+      disabled={disabled}
+      style={{
+        background: disabled ? COLORS.cardBorder : COLORS.red,
+        color: disabled ? COLORS.creamDim : COLORS.cream,
+        fontFamily: fontBody,
+        fontWeight: 600,
+        fontSize: 14,
+        border: "none",
+        borderRadius: 999,
+        padding: "12px 20px",
+        cursor: disabled ? "default" : "pointer",
+        width: "100%",
+        ...style,
+      }}
+    >
+      {children}
+    </button>
+  );
+}
+
+function TextField({ icon: Icon, ...props }) {
+  return (
+    <div style={{ position: "relative" }}>
+      {Icon && <Icon size={15} color={COLORS.creamDim} style={{ position: "absolute", left: 14, top: "50%", transform: "translateY(-50%)" }} />}
+      <input
+        {...props}
+        style={{
+          width: "100%",
+          background: "transparent",
+          border: `1px solid ${COLORS.cardBorder}`,
+          borderRadius: 10,
+          padding: Icon ? "12px 14px 12px 38px" : "12px 14px",
+          color: COLORS.cream,
+          fontFamily: fontBody,
+          fontSize: 14,
+          outline: "none",
+          boxSizing: "border-box",
+        }}
+      />
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/*  HEADER / NAV                                                      */
+/* ------------------------------------------------------------------ */
+
+function Header({ view, setView, user, onLoginClick }) {
+  const navItem = (id, label) => (
+    <button
+      onClick={() => setView(id)}
+      style={{
+        background: "none",
+        border: "none",
+        cursor: "pointer",
+        fontFamily: fontBody,
+        fontSize: 13,
+        fontWeight: 600,
+        color: view === id ? COLORS.gold : COLORS.creamDim,
+        padding: "6px 2px",
+      }}
+    >
+      {label}
+    </button>
+  );
+
+  return (
+    <div className="flex items-center justify-between px-6 py-5 flex-wrap gap-3" style={{ borderBottom: `1px solid ${COLORS.cardBorder}` }}>
+      <div className="flex items-center gap-2 cursor-pointer" onClick={() => setView("grid")}>
+        <Film size={22} color={COLORS.red} />
+        <span style={{ fontFamily: fontMarquee, fontSize: 26, letterSpacing: 1, color: COLORS.cream }}>
+          RED<span style={{ color: COLORS.red }}>FILMIN</span>
+        </span>
+      </div>
+
+      <div className="flex items-center gap-5">
+        {navItem("grid", "Ana Sayfa")}
+        {navItem("library", "Kütüphanem")}
+        {navItem("discover", "Keşfet")}
+        {user?.role === "admin" && navItem("admin", "Film Ekle")}
+      </div>
+
+      {user ? (
+        <button
+          onClick={() => setView("profile")}
+          className="flex items-center gap-2 px-3 py-1.5 rounded-full"
+          style={{ border: `1px solid ${COLORS.cardBorder}`, background: "transparent", cursor: "pointer" }}
+        >
+          {user.avatarId ? <Avatar id={user.avatarId} size={24} /> : (
+            <span style={{ width: 24, height: 24, borderRadius: "50%", background: COLORS.gold, color: COLORS.bg, fontFamily: fontBody, fontWeight: 700, fontSize: 11, display: "flex", alignItems: "center", justifyContent: "center" }}>
+              {user.name.slice(0, 1).toUpperCase()}
+            </span>
+          )}
+          <span style={{ fontFamily: fontBody, fontSize: 13, color: COLORS.cream }}>{user.username ? `@${user.username}` : user.name}</span>
+        </button>
+      ) : (
+        <button
+          onClick={onLoginClick}
+          className="flex items-center gap-2 px-4 py-2 rounded-full"
+          style={{ border: `1px solid ${COLORS.gold}`, color: COLORS.gold, fontFamily: fontBody, fontSize: 13, fontWeight: 600, background: "transparent", cursor: "pointer" }}
+        >
+          <LogIn size={14} /> Giriş Yap
+        </button>
+      )}
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/*  AUTH SCREEN (mock — UI only, no real backend)                     */
+/* ------------------------------------------------------------------ */
+
+const MAX_ADMIN_ATTEMPTS = 5;
+const ADMIN_LOCKOUT_MS = 30000;
+
+function AuthScreen({ onAuth, pendingLabel }) {
+  const [mode, setMode] = useState("login"); // login | signup | admin
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [adminCode, setAdminCode] = useState("");
+  const [adminError, setAdminError] = useState(false);
+  const [adminChecking, setAdminChecking] = useState(false);
+  const [adminAttempts, setAdminAttempts] = useState(0);
+  const [lockedUntil, setLockedUntil] = useState(0);
+
+  const isLocked = lockedUntil > Date.now();
+
+  const submit = async () => {
+    if (mode === "admin") {
+      if (isLocked || adminChecking) return;
+      if (!email.trim() || !adminCode.trim()) {
+        setAdminError(true);
+        return;
+      }
+      setAdminChecking(true);
+      const hash = await sha256Hex(adminCode.trim());
+      setAdminChecking(false);
+      if (hash !== ADMIN_CODE_HASH) {
+        const attempts = adminAttempts + 1;
+        setAdminAttempts(attempts);
+        setAdminError(true);
+        if (attempts >= MAX_ADMIN_ATTEMPTS) {
+          setLockedUntil(Date.now() + ADMIN_LOCKOUT_MS);
+          setAdminAttempts(0);
+        }
+        return;
+      }
+      setAdminAttempts(0);
+      onAuth({ name: "Yönetici", email: email.trim(), role: "admin", username: "yonetici", avatarId: AVATAR_PRESETS[4].id, bio: "", isPrivate: false, profileComplete: true });
+      return;
+    }
+    if (!email.trim() || !password.trim()) return;
+    if (mode === "signup" && !name.trim()) return;
+    onAuth({ name: mode === "signup" ? name.trim() : email.split("@")[0], email: email.trim(), role: "user", profileComplete: false });
+  };
+
+  return (
+    <div className="max-w-sm mx-auto px-6 py-14">
+      <div className="flex items-center gap-2 justify-center mb-2">
+        <Ticket size={20} color={COLORS.gold} />
+      </div>
+      <h1 style={{ fontFamily: fontDisplay, fontStyle: "italic", color: COLORS.cream, fontSize: 26, textAlign: "center", marginBottom: 6 }}>
+        {mode === "login" ? "Tekrar hoş geldin" : mode === "signup" ? "Aramıza katıl" : "Yönetici girişi"}
+      </h1>
+      {pendingLabel && mode !== "admin" && (
+        <p style={{ fontFamily: fontBody, color: COLORS.creamDim, fontSize: 12, textAlign: "center", marginBottom: 20 }}>
+          "{pendingLabel}" filmini değerlendirmek için giriş yap.
+        </p>
+      )}
+      {(!pendingLabel || mode === "admin") && <div style={{ marginBottom: 20 }} />}
+
+      {mode !== "admin" && (
+        <div className="flex gap-2 mb-6 p-1 rounded-full" style={{ background: COLORS.card, border: `1px solid ${COLORS.cardBorder}` }}>
+          {["login", "signup"].map((m) => (
+            <button
+              key={m}
+              onClick={() => setMode(m)}
+              style={{
+                flex: 1,
+                padding: "8px 0",
+                borderRadius: 999,
+                border: "none",
+                cursor: "pointer",
+                background: mode === m ? COLORS.red : "transparent",
+                color: mode === m ? COLORS.cream : COLORS.creamDim,
+                fontFamily: fontBody,
+                fontWeight: 600,
+                fontSize: 13,
+              }}
+            >
+              {m === "login" ? "Giriş Yap" : "Kayıt Ol"}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {mode === "admin" ? (
+        <div className="flex flex-col gap-3 mb-5">
+          <TextField icon={Mail} placeholder="E-posta" type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
+          <TextField icon={ShieldCheck} placeholder="Yönetici kodu" type="password" value={adminCode} disabled={isLocked} onChange={(e) => { setAdminCode(e.target.value); setAdminError(false); }} />
+          {isLocked ? (
+            <p style={{ fontFamily: fontBody, color: COLORS.red, fontSize: 12 }}>Çok fazla hatalı deneme. Lütfen biraz sonra tekrar dene.</p>
+          ) : adminError ? (
+            <p style={{ fontFamily: fontBody, color: COLORS.red, fontSize: 12 }}>E-posta veya kod hatalı.</p>
+          ) : null}
+        </div>
+      ) : (
+        <div className="flex flex-col gap-3 mb-5">
+          {mode === "signup" && <TextField icon={UserIcon} placeholder="Adın" value={name} onChange={(e) => setName(e.target.value)} />}
+          <TextField icon={Mail} placeholder="E-posta" type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
+          <TextField icon={Lock} placeholder="Şifre" type="password" value={password} onChange={(e) => setPassword(e.target.value)} />
+        </div>
+      )}
+
+      <PrimaryButton onClick={submit} disabled={mode === "admin" && (isLocked || adminChecking)}>
+        {mode === "login" ? "Giriş Yap" : mode === "signup" ? "Hesap Oluştur" : adminChecking ? "Kontrol ediliyor..." : "Yönetici olarak gir"}
+      </PrimaryButton>
+
+      <p style={{ fontFamily: fontBody, color: COLORS.creamDim, fontSize: 11, textAlign: "center", marginTop: 16, lineHeight: 1.5 }}>
+        Bu ekran şimdilik görünüm amaçlı — gerçek hesap doğrulaması yakında eklenecek.
+      </p>
+
+      <button
+        onClick={() => { setMode(mode === "admin" ? "login" : "admin"); setAdminError(false); }}
+        style={{ display: "block", margin: "18px auto 0", background: "none", border: "none", color: COLORS.creamDim, fontFamily: fontBody, fontSize: 11, cursor: "pointer", opacity: 0.6 }}
+      >
+        {mode === "admin" ? "← normal girişe dön" : "yönetici misin?"}
+      </button>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/*  HOME / GRID with search + filter + featured                      */
+/* ------------------------------------------------------------------ */
+
+function Home({ titles, onSelect }) {
+  const [query, setQuery] = useState("");
+  const [typeFilter, setTypeFilter] = useState("hepsi");
+  const [genreFilter, setGenreFilter] = useState("hepsi");
+
+  const genres = useMemo(() => ["hepsi", ...Array.from(new Set(titles.map((t) => t.genre)))], [titles]);
+
+  const filtered = titles.filter((t) => {
+    const matchesQuery = t.title.toLowerCase().includes(query.toLowerCase());
+    const matchesType = typeFilter === "hepsi" || t.type === typeFilter;
+    const matchesGenre = genreFilter === "hepsi" || t.genre === genreFilter;
+    return matchesQuery && matchesType && matchesGenre;
+  });
+
+  const featured = titles[titles.length - 1];
+
+  return (
+    <div className="px-6 py-8 max-w-5xl mx-auto">
+      {featured && (
+        <TicketStub
+          style={{ background: featured.gradient, padding: 28, marginBottom: 32, cursor: "pointer" }}
+          onClick={() => onSelect(featured)}
+        >
+          <span style={{ fontFamily: fontBody, fontSize: 10, fontWeight: 600, letterSpacing: 1, textTransform: "uppercase", color: COLORS.gold, background: "rgba(18,12,14,.5)", padding: "3px 10px", borderRadius: 20 }}>
+            Yeni eklendi
+          </span>
+          <h2 style={{ fontFamily: fontDisplay, fontStyle: "italic", color: COLORS.cream, fontSize: 30, marginTop: 12 }}>{featured.title}</h2>
+          <p style={{ fontFamily: fontBody, color: COLORS.creamDim, fontSize: 13, marginTop: 6 }}>{featured.year} · {featured.genre} · {featured.duration}</p>
+        </TicketStub>
+      )}
+
+      <div className="flex items-center gap-3 flex-wrap mb-5">
+        <div style={{ position: "relative", flex: "1 1 220px" }}>
+          <Search size={15} color={COLORS.creamDim} style={{ position: "absolute", left: 14, top: "50%", transform: "translateY(-50%)" }} />
+          <input
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Film veya dizi ara..."
+            style={{ width: "100%", background: COLORS.card, border: `1px solid ${COLORS.cardBorder}`, borderRadius: 10, padding: "10px 14px 10px 38px", color: COLORS.cream, fontFamily: fontBody, fontSize: 13, outline: "none", boxSizing: "border-box" }}
+          />
+        </div>
+        <div className="flex gap-2">
+          {[{ id: "hepsi", label: "Tümü" }, { id: "film", label: "Film" }, { id: "dizi", label: "Dizi" }].map((f) => (
+            <button
+              key={f.id}
+              onClick={() => setTypeFilter(f.id)}
+              style={{
+                padding: "9px 14px",
+                borderRadius: 999,
+                border: `1px solid ${typeFilter === f.id ? COLORS.gold : COLORS.cardBorder}`,
+                background: typeFilter === f.id ? "rgba(212,169,75,.1)" : "transparent",
+                color: typeFilter === f.id ? COLORS.gold : COLORS.creamDim,
+                fontFamily: fontBody,
+                fontSize: 12,
+                fontWeight: 600,
+                cursor: "pointer",
+              }}
+            >
+              {f.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="flex gap-2 flex-wrap mb-7">
+        {genres.map((g) => (
+          <button
+            key={g}
+            onClick={() => setGenreFilter(g)}
+            style={{
+              padding: "6px 12px",
+              borderRadius: 999,
+              border: `1px solid ${genreFilter === g ? COLORS.red : COLORS.cardBorder}`,
+              background: genreFilter === g ? COLORS.red : "transparent",
+              color: genreFilter === g ? COLORS.cream : COLORS.creamDim,
+              fontFamily: fontBody,
+              fontSize: 11,
+              cursor: "pointer",
+            }}
+          >
+            {g === "hepsi" ? "Tüm türler" : g}
+          </button>
+        ))}
+      </div>
+
+      {filtered.length === 0 ? (
+        <p style={{ fontFamily: fontBody, color: COLORS.creamDim, fontSize: 14 }}>Aramanla eşleşen bir şey bulamadım.</p>
+      ) : (
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-5">
+          {filtered.map((t) => (
+            <TicketStub key={t.id} onClick={() => onSelect(t)} style={{ background: COLORS.card, overflow: "hidden" }}>
+              <div style={{ height: 130, background: t.gradient, display: "flex", alignItems: "flex-end", padding: 12 }}>
+                <span style={{ fontFamily: fontBody, fontSize: 10, fontWeight: 600, letterSpacing: 1, textTransform: "uppercase", color: COLORS.gold, background: "rgba(18,12,14,.6)", padding: "3px 8px", borderRadius: 20 }}>
+                  {t.type === "dizi" ? "Dizi" : "Film"}
+                </span>
+              </div>
+              <div className="p-4">
+                <h3 style={{ fontFamily: fontDisplay, color: COLORS.cream, fontSize: 17, fontWeight: 600, lineHeight: 1.2 }}>{t.title}</h3>
+                <p style={{ fontFamily: fontBody, color: COLORS.creamDim, fontSize: 12, marginTop: 6 }}>{t.year} · {t.genre} · {t.duration}</p>
+              </div>
+            </TicketStub>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/*  DETAIL                                                            */
+/* ------------------------------------------------------------------ */
+
+function Detail({ title, onBack, onWatched }) {
+  return (
+    <div className="max-w-3xl mx-auto px-6 py-8">
+      <button onClick={onBack} className="flex items-center gap-1 mb-6" style={{ color: COLORS.creamDim, fontFamily: fontBody, fontSize: 13, background: "none", border: "none", cursor: "pointer" }}>
+        <ChevronLeft size={16} /> Geri
+      </button>
+      <div style={{ height: 220, borderRadius: 14, background: title.gradient, marginBottom: 24, display: "flex", alignItems: "flex-end", padding: 24 }}>
+        <div>
+          <span style={{ fontFamily: fontBody, fontSize: 11, letterSpacing: 1, color: COLORS.gold, textTransform: "uppercase" }}>
+            {title.type === "dizi" ? "Dizi" : "Film"} · {title.year}
+          </span>
+          <h1 style={{ fontFamily: fontDisplay, fontStyle: "italic", color: COLORS.cream, fontSize: 34, marginTop: 4 }}>{title.title}</h1>
+        </div>
+      </div>
+      <p style={{ fontFamily: fontBody, color: COLORS.creamDim, fontSize: 14, marginBottom: 4 }}>{title.genre} · {title.duration}</p>
+      <p style={{ fontFamily: fontDisplay, fontStyle: "italic", color: COLORS.cream, fontSize: 16, marginTop: 14, marginBottom: 32 }}>"{title.tagline}"</p>
+      <PrimaryButton onClick={onWatched} style={{ width: "auto" }}>İzledim, değerlendir</PrimaryButton>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/*  POST-WATCH FLOW                                                    */
+/* ------------------------------------------------------------------ */
+
+function FlowShell({ step, totalSteps, onClose, children }) {
+  return (
+    <div style={{ position: "fixed", inset: 0, background: "rgba(18,12,14,.88)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 50, padding: 16 }}>
+      <div style={{ width: "100%", maxWidth: 440, background: COLORS.card, border: `1px solid ${COLORS.cardBorder}`, borderRadius: 16, padding: 28, position: "relative" }}>
+        <button onClick={onClose} style={{ position: "absolute", top: 16, right: 16, background: "none", border: "none", color: COLORS.creamDim, cursor: "pointer" }}>
+          <X size={18} />
+        </button>
+        <div className="flex gap-1 mb-6">
+          {Array.from({ length: totalSteps }).map((_, i) => (
+            <div key={i} style={{ height: 3, flex: 1, borderRadius: 2, background: i <= step ? COLORS.red : COLORS.cardBorder }} />
+          ))}
+        </div>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+function RatingStep({ title, onSkip, onNext }) {
+  const [val, setVal] = useState(null);
+  return (
+    <FlowShell step={0} totalSteps={3} onClose={onSkip}>
+      <p style={{ fontFamily: fontBody, fontSize: 12, letterSpacing: 1, color: COLORS.creamDim, textTransform: "uppercase" }}>{title.title}</p>
+      <h2 style={{ fontFamily: fontDisplay, fontStyle: "italic", color: COLORS.cream, fontSize: 24, marginTop: 6, marginBottom: 24 }}>
+        Bu {title.type === "dizi" ? "diziyi" : "filmi"} nasıl buldun?
+      </h2>
+      <div className="grid grid-cols-5 gap-2 mb-8">
+        {Array.from({ length: 10 }).map((_, i) => {
+          const n = i + 1;
+          const chosen = val === n;
+          return (
+            <button key={n} onClick={() => setVal(n)} style={{ aspectRatio: "1", borderRadius: 8, border: `1px solid ${chosen ? COLORS.gold : COLORS.cardBorder}`, background: chosen ? COLORS.gold : "transparent", color: chosen ? COLORS.bg : COLORS.cream, fontFamily: fontBody, fontWeight: 600, fontSize: 14, cursor: "pointer" }}>
+              {n}
+            </button>
+          );
+        })}
+      </div>
+      <PrimaryButton disabled={val === null} onClick={() => onNext(val)}>Devam et</PrimaryButton>
+    </FlowShell>
+  );
+}
+
+function WhoStep({ title, onSkip, onNext }) {
+  const [options, setOptions] = useState(WHO_OPTIONS_BASE);
+  const [selected, setSelected] = useState(null);
+  const [adding, setAdding] = useState(false);
+  const [customLabel, setCustomLabel] = useState("");
+
+  const addCustom = () => {
+    const label = customLabel.trim();
+    if (!label) return;
+    const opt = { id: `custom-${Date.now()}`, label, icon: UserRound };
+    setOptions((prev) => [...prev, opt]);
+    setSelected(opt.id);
+    setCustomLabel("");
+    setAdding(false);
+  };
+
+  return (
+    <FlowShell step={1} totalSteps={3} onClose={onSkip}>
+      <p style={{ fontFamily: fontBody, fontSize: 12, letterSpacing: 1, color: COLORS.creamDim, textTransform: "uppercase" }}>{title.title}</p>
+      <h2 style={{ fontFamily: fontDisplay, fontStyle: "italic", color: COLORS.cream, fontSize: 24, marginTop: 6, marginBottom: 24 }}>Bunu kiminle izlerdim?</h2>
+      <div className="flex flex-col gap-2 mb-4">
+        {options.map((o) => {
+          const Icon = o.icon;
+          const chosen = selected === o.id;
+          return (
+            <button key={o.id} onClick={() => setSelected(o.id)} className="flex items-center gap-3 px-4 py-3 rounded-xl" style={{ border: `1px solid ${chosen ? COLORS.gold : COLORS.cardBorder}`, background: chosen ? "rgba(212,169,75,.08)" : "transparent", color: COLORS.cream, fontFamily: fontBody, fontSize: 14, cursor: "pointer", textAlign: "left" }}>
+              <Icon size={17} color={chosen ? COLORS.gold : COLORS.creamDim} />
+              {o.label}
+              {chosen && <Check size={15} color={COLORS.gold} style={{ marginLeft: "auto" }} />}
+            </button>
+          );
+        })}
+
+        {adding ? (
+          <div className="flex gap-2 mt-1">
+            <input autoFocus value={customLabel} onChange={(e) => setCustomLabel(e.target.value)} onKeyDown={(e) => e.key === "Enter" && addCustom()} placeholder="Örn. iş arkadaşım" style={{ flex: 1, background: "transparent", border: `1px solid ${COLORS.cardBorder}`, borderRadius: 10, padding: "10px 12px", color: COLORS.cream, fontFamily: fontBody, fontSize: 13, outline: "none" }} />
+            <button onClick={addCustom} style={{ background: COLORS.gold, border: "none", borderRadius: 10, padding: "0 14px", color: COLORS.bg, fontWeight: 600, cursor: "pointer" }}>Ekle</button>
+          </div>
+        ) : (
+          <button onClick={() => setAdding(true)} className="flex items-center gap-2 px-4 py-3 rounded-xl" style={{ border: `1px dashed ${COLORS.cardBorder}`, color: COLORS.creamDim, fontFamily: fontBody, fontSize: 13, background: "none", cursor: "pointer" }}>
+            <Plus size={15} /> Yeni seçenek ekle
+          </button>
+        )}
+      </div>
+      <PrimaryButton disabled={!selected} onClick={() => onNext(options.find((o) => o.id === selected)?.label)}>Devam et</PrimaryButton>
+    </FlowShell>
+  );
+}
+
+function NotesStep({ title, onSkip, onNext }) {
+  const [note, setNote] = useState("");
+  return (
+    <FlowShell step={2} totalSteps={3} onClose={onSkip}>
+      <p style={{ fontFamily: fontBody, fontSize: 12, letterSpacing: 1, color: COLORS.creamDim, textTransform: "uppercase" }}>{title.title}</p>
+      <h2 style={{ fontFamily: fontDisplay, fontStyle: "italic", color: COLORS.cream, fontSize: 24, marginTop: 6, marginBottom: 16 }}>Aklında kalan bir şey var mı?</h2>
+      <textarea value={note} onChange={(e) => setNote(e.target.value)} placeholder="Notların burada kalsın..." rows={5} style={{ width: "100%", background: "transparent", border: `1px solid ${COLORS.cardBorder}`, borderRadius: 12, padding: 14, color: COLORS.cream, fontFamily: fontBody, fontSize: 14, resize: "none", outline: "none", marginBottom: 20, boxSizing: "border-box" }} />
+      <PrimaryButton onClick={() => onNext(note)}>Kütüphaneye ekle</PrimaryButton>
+    </FlowShell>
+  );
+}
+
+function AddToLibraryStep({ shelves, onSkip, onConfirm }) {
+  const [selectedShelf, setSelectedShelf] = useState(shelves[0]?.id ?? null);
+  const [creating, setCreating] = useState(shelves.length === 0);
+  const [newShelfName, setNewShelfName] = useState("");
+
+  const confirm = () => {
+    if (creating) {
+      const name = newShelfName.trim();
+      if (!name) return;
+      onConfirm({ newShelf: name });
+    } else {
+      onConfirm({ shelfId: selectedShelf });
+    }
+  };
+
+  return (
+    <FlowShell step={3} totalSteps={3} onClose={onSkip}>
+      <h2 style={{ fontFamily: fontDisplay, fontStyle: "italic", color: COLORS.cream, fontSize: 24, marginBottom: 20 }}>Hangi başlığa eklensin?</h2>
+
+      {!creating && (
+        <div className="flex flex-col gap-2 mb-4">
+          {shelves.map((s) => (
+            <button key={s.id} onClick={() => setSelectedShelf(s.id)} className="flex items-center justify-between px-4 py-3 rounded-xl" style={{ border: `1px solid ${selectedShelf === s.id ? COLORS.gold : COLORS.cardBorder}`, background: selectedShelf === s.id ? "rgba(212,169,75,.08)" : "transparent", color: COLORS.cream, fontFamily: fontBody, fontSize: 14, cursor: "pointer" }}>
+              <span>{s.name}</span>
+              <span style={{ color: COLORS.creamDim, fontSize: 12 }}>{s.items.length} film</span>
+            </button>
+          ))}
+          <button onClick={() => setCreating(true)} className="flex items-center gap-2 px-4 py-3 rounded-xl" style={{ border: `1px dashed ${COLORS.cardBorder}`, color: COLORS.creamDim, fontFamily: fontBody, fontSize: 13, background: "none", cursor: "pointer" }}>
+            <FolderPlus size={15} /> Yeni başlık aç
+          </button>
+        </div>
+      )}
+
+      {creating && (
+        <div className="mb-4">
+          <TextField autoFocus value={newShelfName} onChange={(e) => setNewShelfName(e.target.value)} onKeyDown={(e) => e.key === "Enter" && confirm()} placeholder="Örn. Yağmurlu Gece Filmleri" />
+          {shelves.length > 0 && (
+            <button onClick={() => setCreating(false)} style={{ marginTop: 8, background: "none", border: "none", color: COLORS.creamDim, fontFamily: fontBody, fontSize: 12, cursor: "pointer" }}>
+              vazgeç, mevcut başlıktan seç
+            </button>
+          )}
+        </div>
+      )}
+
+      <PrimaryButton onClick={confirm}>Kitaplığa ekle</PrimaryButton>
+    </FlowShell>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/*  LIBRARY                                                            */
+/* ------------------------------------------------------------------ */
+
+function Library({ shelves }) {
+  return (
+    <div className="max-w-4xl mx-auto px-6 py-8">
+      <h1 style={{ fontFamily: fontDisplay, fontStyle: "italic", color: COLORS.cream, fontSize: 30, marginBottom: 24 }}>Kütüphanem</h1>
+
+      {shelves.length === 0 && (
+        <p style={{ fontFamily: fontBody, color: COLORS.creamDim, fontSize: 14 }}>
+          Henüz bir başlığın yok. Bir film izleyip değerlendirdiğinde burada biriktirmeye başlayacaksın.
+        </p>
+      )}
+
+      <div className="flex flex-col gap-6">
+        {shelves.map((shelf) => (
+          <div key={shelf.id}>
+            <h3 style={{ fontFamily: fontBody, color: COLORS.gold, fontSize: 13, letterSpacing: 1, textTransform: "uppercase", marginBottom: 10 }}>
+              {shelf.name} <span style={{ color: COLORS.creamDim }}>· {shelf.items.length}</span>
+            </h3>
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
+              {shelf.items.map((item, idx) => (
+                <TicketStub key={idx} style={{ background: COLORS.card, padding: 14 }}>
+                  <p style={{ fontFamily: fontDisplay, color: COLORS.cream, fontSize: 15, fontWeight: 600 }}>{item.title.title}</p>
+                  <div className="flex items-center gap-1 mt-2">
+                    <Star size={12} color={COLORS.gold} fill={COLORS.gold} />
+                    <span style={{ fontFamily: fontBody, color: COLORS.creamDim, fontSize: 12 }}>{item.rating ? `${item.rating}/10` : "puanlanmadı"}</span>
+                  </div>
+                  {item.who && <p style={{ fontFamily: fontBody, color: COLORS.creamDim, fontSize: 11, marginTop: 4 }}>👥 {item.who}</p>}
+                  {item.note && <p style={{ fontFamily: fontBody, color: COLORS.creamDim, fontSize: 11, marginTop: 4, fontStyle: "italic" }}>"{item.note.length > 60 ? item.note.slice(0, 60) + "…" : item.note}"</p>}
+                </TicketStub>
+              ))}
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/*  PROFILE SETUP — onboarding: kullanıcı adı, ad, bio, avatar, gizlilik */
+/* ------------------------------------------------------------------ */
+
+function ProfileSetup({ initial, displayName, onSave }) {
+  const [username, setUsername] = useState(initial?.username || "");
+  const [bio, setBio] = useState(initial?.bio || "");
+  const [avatarId, setAvatarId] = useState(initial?.avatarId || AVATAR_PRESETS[0].id);
+  const [isPrivate, setIsPrivate] = useState(initial?.isPrivate || false);
+  const [tab, setTab] = useState("kadın");
+
+  const submit = () => {
+    const clean = username.trim().toLowerCase().replace(/\s+/g, "");
+    if (!clean) return;
+    onSave({ username: clean, bio: bio.trim(), avatarId, isPrivate, profileComplete: true });
+  };
+
+  return (
+    <div className="max-w-md mx-auto px-6 py-10">
+      <h1 style={{ fontFamily: fontDisplay, fontStyle: "italic", color: COLORS.cream, fontSize: 26, marginBottom: 4 }}>Profilini oluştur</h1>
+      <p style={{ fontFamily: fontBody, color: COLORS.creamDim, fontSize: 13, marginBottom: 28 }}>
+        Merhaba {displayName}. Profil fotoğrafı yükleyemezsin — aşağıdaki setlerden birini seç.
+      </p>
+
+      <div className="flex items-center gap-4 mb-6">
+        <Avatar id={avatarId} size={64} />
+        <div>
+          <p style={{ fontFamily: fontBody, color: COLORS.cream, fontSize: 13, fontWeight: 600 }}>Seçili avatar</p>
+          <p style={{ fontFamily: fontBody, color: COLORS.creamDim, fontSize: 11 }}>{AVATAR_PRESETS.find((a) => a.id === avatarId)?.group}</p>
+        </div>
+      </div>
+
+      <div className="flex gap-2 mb-3">
+        {["kadın", "erkek", "nötr"].map((g) => (
+          <button key={g} onClick={() => setTab(g)} style={{ padding: "6px 14px", borderRadius: 999, border: `1px solid ${tab === g ? COLORS.gold : COLORS.cardBorder}`, background: tab === g ? "rgba(212,169,75,.1)" : "transparent", color: tab === g ? COLORS.gold : COLORS.creamDim, fontFamily: fontBody, fontSize: 12, fontWeight: 600, cursor: "pointer", textTransform: "capitalize" }}>
+            {g}
+          </button>
+        ))}
+      </div>
+      <div className="flex gap-3 mb-8">
+        {AVATAR_PRESETS.filter((a) => a.group === tab).map((a) => (
+          <button key={a.id} onClick={() => setAvatarId(a.id)} style={{ background: "none", border: "none", cursor: "pointer", padding: 2, borderRadius: "50%", boxShadow: avatarId === a.id ? `0 0 0 2px ${COLORS.gold}` : "none" }}>
+            <Avatar id={a.id} size={48} />
+          </button>
+        ))}
+      </div>
+
+      <div className="flex flex-col gap-3 mb-6">
+        <div style={{ position: "relative" }}>
+          <span style={{ position: "absolute", left: 14, top: "50%", transform: "translateY(-50%)", color: COLORS.creamDim, fontFamily: fontBody, fontSize: 14 }}>@</span>
+          <input value={username} onChange={(e) => setUsername(e.target.value)} placeholder="kullaniciadi" style={{ width: "100%", background: "transparent", border: `1px solid ${COLORS.cardBorder}`, borderRadius: 10, padding: "12px 14px 12px 26px", color: COLORS.cream, fontFamily: fontBody, fontSize: 14, outline: "none", boxSizing: "border-box" }} />
+        </div>
+        <textarea value={bio} onChange={(e) => setBio(e.target.value)} placeholder="Kısa bir bio yaz..." rows={3} maxLength={140} style={{ width: "100%", background: "transparent", border: `1px solid ${COLORS.cardBorder}`, borderRadius: 10, padding: 12, color: COLORS.cream, fontFamily: fontBody, fontSize: 13, resize: "none", outline: "none", boxSizing: "border-box" }} />
+      </div>
+
+      <p style={{ fontFamily: fontBody, color: COLORS.creamDim, fontSize: 11, textTransform: "uppercase", letterSpacing: 1, marginBottom: 8 }}>Hesap görünürlüğü</p>
+      <div className="flex gap-2 mb-8">
+        {[{ v: false, label: "Herkese Açık", icon: Globe, desc: "Kütüphaneni herkes görebilir" }, { v: true, label: "Gizli", icon: Lock, desc: "Sadece onayladığın takipçiler görebilir" }].map((o) => (
+          <button key={o.label} onClick={() => setIsPrivate(o.v)} className="flex-1 flex flex-col items-start gap-1 px-4 py-3 rounded-xl" style={{ border: `1px solid ${isPrivate === o.v ? COLORS.gold : COLORS.cardBorder}`, background: isPrivate === o.v ? "rgba(212,169,75,.08)" : "transparent", cursor: "pointer", textAlign: "left" }}>
+            <span className="flex items-center gap-2" style={{ color: isPrivate === o.v ? COLORS.gold : COLORS.cream, fontFamily: fontBody, fontSize: 13, fontWeight: 600 }}>
+              <o.icon size={14} /> {o.label}
+            </span>
+            <span style={{ color: COLORS.creamDim, fontFamily: fontBody, fontSize: 10 }}>{o.desc}</span>
+          </button>
+        ))}
+      </div>
+
+      <PrimaryButton disabled={!username.trim()} onClick={submit}>Profili tamamla</PrimaryButton>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/*  DISCOVER + PUBLIC PROFILE — takip sistemi                          */
+/* ------------------------------------------------------------------ */
+
+function followState(username, isPrivate, following, followRequests) {
+  if (isPrivate) return followRequests.has(username) ? "requested" : "none";
+  return following.has(username) ? "following" : "none";
+}
+
+function FollowButton({ profile, following, followRequests, onToggle }) {
+  const state = followState(profile.username, profile.isPrivate, following, followRequests);
+  const label = state === "following" ? "Takip Ediliyor" : state === "requested" ? "İstek Gönderildi" : profile.isPrivate ? "Takip İsteği Gönder" : "Takip Et";
+  const Icon = state === "following" ? UserCheck : state === "requested" ? Clock3 : UserPlus;
+  return (
+    <button onClick={() => onToggle(profile)} className="flex items-center gap-2 px-4 py-2 rounded-full" style={{ border: `1px solid ${state === "none" ? COLORS.gold : COLORS.cardBorder}`, color: state === "none" ? COLORS.gold : COLORS.creamDim, fontFamily: fontBody, fontSize: 12, fontWeight: 600, background: "transparent", cursor: "pointer" }}>
+      <Icon size={13} /> {label}
+    </button>
+  );
+}
+
+function Discover({ following, followRequests, onToggle, onOpen }) {
+  return (
+    <div className="max-w-2xl mx-auto px-6 py-10">
+      <h1 style={{ fontFamily: fontDisplay, fontStyle: "italic", color: COLORS.cream, fontSize: 26, marginBottom: 4 }}>Keşfet</h1>
+      <p style={{ fontFamily: fontBody, color: COLORS.creamDim, fontSize: 13, marginBottom: 24 }}>Diğer kullanıcıları takip et, kütüphanelerine göz at.</p>
+      <div className="flex flex-col gap-3">
+        {DEMO_USERS.map((p) => (
+          <TicketStub key={p.username} style={{ background: COLORS.card, padding: 16 }}>
+            <div className="flex items-center gap-4">
+              <div onClick={() => onOpen(p)} style={{ cursor: "pointer" }}><Avatar id={p.avatarId} size={44} /></div>
+              <div className="flex-1" onClick={() => onOpen(p)} style={{ cursor: "pointer" }}>
+                <p style={{ fontFamily: fontBody, color: COLORS.cream, fontSize: 14, fontWeight: 600 }}>{p.name} <span style={{ color: COLORS.creamDim, fontWeight: 400 }}>@{p.username}</span></p>
+                <p style={{ fontFamily: fontBody, color: COLORS.creamDim, fontSize: 12, marginTop: 2 }}>{p.bio}</p>
+                <p className="flex items-center gap-1" style={{ fontFamily: fontBody, color: COLORS.creamDim, fontSize: 11, marginTop: 4 }}>
+                  {p.isPrivate ? <Lock size={11} /> : <Globe size={11} />} {p.isPrivate ? "Gizli hesap" : "Herkese açık"} · {p.followers} takipçi
+                </p>
+              </div>
+              <FollowButton profile={p} following={following} followRequests={followRequests} onToggle={onToggle} />
+            </div>
+          </TicketStub>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function PublicProfile({ profile, following, followRequests, onToggle, onBack }) {
+  const canSeeLibrary = !profile.isPrivate || following.has(profile.username);
+  return (
+    <div className="max-w-2xl mx-auto px-6 py-10">
+      <button onClick={onBack} className="flex items-center gap-1 mb-6" style={{ color: COLORS.creamDim, fontFamily: fontBody, fontSize: 13, background: "none", border: "none", cursor: "pointer" }}>
+        <ChevronLeft size={16} /> Keşfet'e dön
+      </button>
+      <div className="flex items-center gap-4 mb-6">
+        <Avatar id={profile.avatarId} size={64} />
+        <div>
+          <h1 style={{ fontFamily: fontDisplay, fontStyle: "italic", color: COLORS.cream, fontSize: 22 }}>{profile.name}</h1>
+          <p style={{ fontFamily: fontBody, color: COLORS.creamDim, fontSize: 13 }}>@{profile.username}</p>
+        </div>
+      </div>
+      <p style={{ fontFamily: fontBody, color: COLORS.cream, fontSize: 13, marginBottom: 6 }}>{profile.bio}</p>
+      <p className="flex items-center gap-1" style={{ fontFamily: fontBody, color: COLORS.creamDim, fontSize: 12, marginBottom: 16 }}>
+        {profile.isPrivate ? <Lock size={12} /> : <Globe size={12} />} {profile.isPrivate ? "Gizli hesap" : "Herkese açık hesap"} · {profile.followers} takipçi · {profile.shelvesCount} başlık
+      </p>
+      <div style={{ marginBottom: 24 }}>
+        <FollowButton profile={profile} following={following} followRequests={followRequests} onToggle={onToggle} />
+      </div>
+
+      {canSeeLibrary ? (
+        <p style={{ fontFamily: fontBody, color: COLORS.creamDim, fontSize: 13 }}>
+          Kütüphane önizlemesi — gerçek verisi backend kurulunca burada listelenecek.
+        </p>
+      ) : (
+        <TicketStub style={{ background: COLORS.card, padding: 24, textAlign: "center" }}>
+          <Lock size={20} color={COLORS.creamDim} style={{ margin: "0 auto 10px" }} />
+          <p style={{ fontFamily: fontBody, color: COLORS.creamDim, fontSize: 13 }}>Bu hesap gizli. Kütüphaneyi görmek için takip isteği onaylanmalı.</p>
+        </TicketStub>
+      )}
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/*  PROFILE                                                            */
+/* ------------------------------------------------------------------ */
+
+function Profile({ user, shelves, followingCount, onLogout, onEdit }) {
+  const allItems = shelves.flatMap((s) => s.items);
+  const totalWatched = allItems.length;
+  const avgRating = totalWatched ? (allItems.reduce((sum, i) => sum + (i.rating || 0), 0) / allItems.filter((i) => i.rating).length || 0).toFixed(1) : "—";
+  const whoCounts = allItems.reduce((acc, i) => {
+    if (i.who) acc[i.who] = (acc[i.who] || 0) + 1;
+    return acc;
+  }, {});
+  const topWho = Object.entries(whoCounts).sort((a, b) => b[1] - a[1])[0];
+
+  return (
+    <div className="max-w-2xl mx-auto px-6 py-10">
+      <div className="flex items-center justify-between mb-8">
+        <div className="flex items-center gap-4">
+          <Avatar id={user.avatarId} size={56} />
+          <div>
+            <h1 style={{ fontFamily: fontDisplay, fontStyle: "italic", color: COLORS.cream, fontSize: 22 }}>{user.name}</h1>
+            <p style={{ fontFamily: fontBody, color: COLORS.creamDim, fontSize: 13 }}>@{user.username}</p>
+          </div>
+        </div>
+        {user.role !== "admin" && (
+          <button onClick={onEdit} className="flex items-center gap-1 px-3 py-1.5 rounded-full" style={{ border: `1px solid ${COLORS.cardBorder}`, color: COLORS.creamDim, fontFamily: fontBody, fontSize: 12, background: "none", cursor: "pointer" }}>
+            <Pencil size={12} /> Düzenle
+          </button>
+        )}
+      </div>
+
+      {user.bio && <p style={{ fontFamily: fontBody, color: COLORS.cream, fontSize: 13, marginBottom: 6 }}>{user.bio}</p>}
+      {user.role !== "admin" && (
+        <p className="flex items-center gap-1" style={{ fontFamily: fontBody, color: COLORS.creamDim, fontSize: 12, marginBottom: 20 }}>
+          {user.isPrivate ? <Lock size={12} /> : <Globe size={12} />} {user.isPrivate ? "Gizli hesap" : "Herkese açık hesap"} · {followingCount} takip · 0 takipçi
+        </p>
+      )}
+
+      <div className="grid grid-cols-3 gap-4 mb-10">
+        {[
+          { label: "İzlenen", value: totalWatched },
+          { label: "Ortalama puan", value: avgRating },
+          { label: "Başlık sayısı", value: shelves.length },
+        ].map((s) => (
+          <TicketStub key={s.label} style={{ background: COLORS.card, padding: 18, textAlign: "center" }}>
+            <p style={{ fontFamily: fontMarquee, color: COLORS.gold, fontSize: 28, letterSpacing: 1 }}>{s.value}</p>
+            <p style={{ fontFamily: fontBody, color: COLORS.creamDim, fontSize: 11, textTransform: "uppercase", letterSpacing: 1, marginTop: 4 }}>{s.label}</p>
+          </TicketStub>
+        ))}
+      </div>
+
+      {topWho && (
+        <p style={{ fontFamily: fontBody, color: COLORS.creamDim, fontSize: 13, marginBottom: 24 }}>
+          En çok <span style={{ color: COLORS.cream }}>{topWho[0]}</span> ile izlemeyi hayal ettin ({topWho[1]} kez).
+        </p>
+      )}
+
+      <button onClick={onLogout} className="flex items-center gap-2 px-4 py-2 rounded-full" style={{ border: `1px solid ${COLORS.cardBorder}`, color: COLORS.creamDim, fontFamily: fontBody, fontSize: 13, background: "none", cursor: "pointer" }}>
+        <LogOut size={14} /> Çıkış yap
+      </button>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/*  ADMIN — add title                                                 */
+/* ------------------------------------------------------------------ */
+
+function Admin({ onAdd, count }) {
+  const [form, setForm] = useState({ title: "", type: "film", year: "", genre: "", duration: "", tagline: "" });
+
+  const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
+
+  const submit = () => {
+    if (!form.title.trim() || !form.year.trim() || !form.genre.trim()) return;
+    onAdd({
+      id: `title-${Date.now()}`,
+      type: form.type,
+      title: form.title.trim(),
+      year: form.year.trim(),
+      genre: form.genre.trim(),
+      duration: form.duration.trim() || "—",
+      tagline: form.tagline.trim() || "Henüz bir slogan yok.",
+      gradient: GRADIENTS[count % GRADIENTS.length],
+    });
+    setForm({ title: "", type: "film", year: "", genre: "", duration: "", tagline: "" });
+  };
+
+  return (
+    <div className="max-w-lg mx-auto px-6 py-10">
+      <div className="flex items-center gap-2 mb-2">
+        <UploadCloud size={18} color={COLORS.gold} />
+        <h1 style={{ fontFamily: fontDisplay, fontStyle: "italic", color: COLORS.cream, fontSize: 24 }}>Yeni içerik ekle</h1>
+      </div>
+      <p style={{ fontFamily: fontBody, color: COLORS.creamDim, fontSize: 13, marginBottom: 24 }}>
+        Şimdilik sadece bilgi girişi — dosya yükleme ve gerçek depolama, backend kurulunca eklenecek.
+      </p>
+
+      <div className="flex gap-2 mb-4">
+        {["film", "dizi"].map((t) => (
+          <button key={t} onClick={() => setForm((f) => ({ ...f, type: t }))} style={{ flex: 1, padding: "10px 0", borderRadius: 10, border: `1px solid ${form.type === t ? COLORS.gold : COLORS.cardBorder}`, background: form.type === t ? "rgba(212,169,75,.1)" : "transparent", color: form.type === t ? COLORS.gold : COLORS.creamDim, fontFamily: fontBody, fontWeight: 600, fontSize: 13, cursor: "pointer" }}>
+            {t === "film" ? "Film" : "Dizi"}
+          </button>
+        ))}
+      </div>
+
+      <div className="flex flex-col gap-3 mb-4">
+        <TextField placeholder="Başlık" value={form.title} onChange={set("title")} />
+        <div className="flex gap-3">
+          <TextField placeholder="Yıl" value={form.year} onChange={set("year")} />
+          <TextField placeholder="Tür (Korku, Dram...)" value={form.genre} onChange={set("genre")} />
+        </div>
+        <TextField placeholder="Süre / bölüm bilgisi" value={form.duration} onChange={set("duration")} />
+        <TextField placeholder="Kısa slogan (opsiyonel)" value={form.tagline} onChange={set("tagline")} />
+      </div>
+
+      <PrimaryButton onClick={submit}>
+        <span className="flex items-center justify-center gap-2"><Sparkles size={14} /> Siteye ekle</span>
+      </PrimaryButton>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/*  ROOT APP                                                          */
+/* ------------------------------------------------------------------ */
+
+export default function App() {
+  useGoogleFonts();
+
+  const [titles, setTitles] = useState(INITIAL_TITLES);
+  const [view, setView] = useState("grid");
+  const [activeTitle, setActiveTitle] = useState(null);
+  const [flowStep, setFlowStep] = useState(null);
+  const [draft, setDraft] = useState({});
+  const [shelves, setShelves] = useState([]);
+  const [user, setUser] = useState(null);
+  const [pendingWatch, setPendingWatch] = useState(null);
+  const [following, setFollowing] = useState(new Set());
+  const [followRequests, setFollowRequests] = useState(new Set());
+  const [viewingProfile, setViewingProfile] = useState(null);
+  const [toast, setToast] = useState(null);
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 2200);
+    return () => clearTimeout(t);
+  }, [toast]);
+
+  const closeFlow = () => {
+    setFlowStep(null);
+    setDraft({});
+    setView("grid");
+    setActiveTitle(null);
+  };
+
+  const finishAdd = ({ shelfId, newShelf }) => {
+    setShelves((prev) => {
+      let next = [...prev];
+      let targetId = shelfId;
+      if (newShelf) {
+        targetId = `shelf-${Date.now()}`;
+        next.push({ id: targetId, name: newShelf, items: [] });
+      }
+      next = next.map((s) => (s.id === targetId ? { ...s, items: [...s.items, { title: activeTitle, ...draft }] } : s));
+      return next;
+    });
+    setToast(`"${activeTitle.title}" eklendi`);
+    closeFlow();
+  };
+
+  const handleWatchedClick = (title) => {
+    if (!user) {
+      setPendingWatch(title);
+      setActiveTitle(title);
+      setView("auth");
+      return;
+    }
+    setActiveTitle(title);
+    setFlowStep("rating");
+  };
+
+  const handleAuth = (u) => {
+    setUser(u);
+    if (!u.profileComplete) {
+      setView("onboarding");
+      return;
+    }
+    setToast(`Hoş geldin, ${u.name}`);
+    if (pendingWatch) {
+      setActiveTitle(pendingWatch);
+      setPendingWatch(null);
+      setFlowStep("rating");
+    } else {
+      setView("grid");
+    }
+  };
+
+  const handleProfileSave = (profileData) => {
+    setUser((prev) => ({ ...prev, ...profileData, name: prev.name || profileData.username }));
+    setToast("Profil kaydedildi");
+    if (pendingWatch) {
+      setActiveTitle(pendingWatch);
+      setPendingWatch(null);
+      setFlowStep("rating");
+    } else {
+      setView("profile");
+    }
+  };
+
+  const toggleFollow = (profile) => {
+    if (profile.isPrivate) {
+      setFollowRequests((prev) => {
+        const next = new Set(prev);
+        next.has(profile.username) ? next.delete(profile.username) : next.add(profile.username);
+        return next;
+      });
+    } else {
+      setFollowing((prev) => {
+        const next = new Set(prev);
+        next.has(profile.username) ? next.delete(profile.username) : next.add(profile.username);
+        return next;
+      });
+    }
+  };
+
+  return (
+    <div style={{ minHeight: "100vh", background: COLORS.bg, overflowX: "hidden", width: "100%", maxWidth: "100vw" }}>
+      <style>{`
+        * { box-sizing: border-box; }
+        html, body { margin: 0; overflow-x: hidden; max-width: 100%; }
+        body { overscroll-behavior-x: none; }
+        .ticket-stub:hover { transform: translateY(-2px); }
+        input::placeholder, textarea::placeholder { color: ${COLORS.creamDim}; opacity:.6; }
+      `}</style>
+
+      <Header view={view} setView={setView} user={user} onLoginClick={() => setView("auth")} />
+
+      {view === "grid" && (
+        <Home
+          titles={titles}
+          onSelect={(t) => {
+            setActiveTitle(t);
+            setView("detail");
+          }}
+        />
+      )}
+
+      {view === "detail" && activeTitle && (
+        <Detail title={activeTitle} onBack={() => setView("grid")} onWatched={() => handleWatchedClick(activeTitle)} />
+      )}
+
+      {view === "library" && <Library shelves={shelves} />}
+
+      {view === "profile" && user && (
+        <Profile
+          user={user}
+          shelves={shelves}
+          followingCount={following.size}
+          onLogout={() => { setUser(null); setView("grid"); }}
+          onEdit={() => setView("onboarding")}
+        />
+      )}
+
+      {view === "onboarding" && user && (
+        <ProfileSetup
+          initial={user}
+          displayName={user.name}
+          onSave={handleProfileSave}
+        />
+      )}
+
+      {view === "discover" && (
+        <Discover
+          following={following}
+          followRequests={followRequests}
+          onToggle={toggleFollow}
+          onOpen={(p) => { setViewingProfile(p); setView("publicProfile"); }}
+        />
+      )}
+
+      {view === "publicProfile" && viewingProfile && (
+        <PublicProfile
+          profile={viewingProfile}
+          following={following}
+          followRequests={followRequests}
+          onToggle={toggleFollow}
+          onBack={() => setView("discover")}
+        />
+      )}
+
+      {view === "auth" && !user && <AuthScreen onAuth={handleAuth} pendingLabel={pendingWatch?.title} />}
+
+      {view === "admin" && user?.role === "admin" && (
+        <Admin
+          count={titles.length}
+          onAdd={(t) => {
+            setTitles((prev) => [...prev, t]);
+            setToast(`"${t.title}" siteye eklendi`);
+            setView("grid");
+          }}
+        />
+      )}
+      {view === "admin" && user?.role !== "admin" && (
+        <div className="max-w-md mx-auto px-6 py-16 text-center">
+          <p style={{ fontFamily: fontBody, color: COLORS.creamDim, fontSize: 14 }}>
+            Bu panele yalnızca yöneticiler erişebilir.
+          </p>
+        </div>
+      )}
+
+      {flowStep === "rating" && activeTitle && (
+        <RatingStep title={activeTitle} onSkip={closeFlow} onNext={(val) => { setDraft((d) => ({ ...d, rating: val })); setFlowStep("who"); }} />
+      )}
+      {flowStep === "who" && activeTitle && (
+        <WhoStep title={activeTitle} onSkip={closeFlow} onNext={(who) => { setDraft((d) => ({ ...d, who })); setFlowStep("notes"); }} />
+      )}
+      {flowStep === "notes" && activeTitle && (
+        <NotesStep title={activeTitle} onSkip={closeFlow} onNext={(note) => { setDraft((d) => ({ ...d, note })); setFlowStep("shelf"); }} />
+      )}
+      {flowStep === "shelf" && activeTitle && (
+        <AddToLibraryStep shelves={shelves} onSkip={closeFlow} onConfirm={finishAdd} />
+      )}
+
+      {toast && (
+        <div style={{ position: "fixed", bottom: 24, left: "50%", transform: "translateX(-50%)", background: COLORS.gold, color: COLORS.bg, padding: "10px 20px", borderRadius: 30, fontFamily: fontBody, fontSize: 13, fontWeight: 600, zIndex: 60 }}>
+          {toast}
+        </div>
+      )}
+    </div>
+  );
+}
+
+
+const root = ReactDOM.createRoot(document.getElementById("root"));
+root.render(<App />);
+
+</script>
+</body>
+</html>
